@@ -105,6 +105,18 @@ class PaperTradingDatabaseTests(unittest.TestCase):
                 )
                 """
             )
+            connection.execute(
+                """
+                INSERT INTO paper_positions (
+                    id, pair, side, units, entry_price, stop_loss, take_profit,
+                    status, opened_at, pnl_currency
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "legacy-position", "EUR/USD", "BUY", 1000, 1.10, 1.09,
+                    1.12, "OPEN", "2026-11-30T00:00:00+00:00", "USD"
+                ),
+            )
 
         initialize_database(old_db_path)
 
@@ -114,7 +126,11 @@ class PaperTradingDatabaseTests(unittest.TestCase):
                     "PRAGMA table_info(paper_positions)"
                 ).fetchall()
             }
+            preserved_rows = connection.execute(
+                "SELECT COUNT(*) FROM paper_positions"
+            ).fetchone()[0]
         self.assertIn("last_checked_at", column_names)
+        self.assertEqual(preserved_rows, 1)
 
 
 if __name__ == "__main__":
