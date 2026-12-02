@@ -56,5 +56,24 @@ class PaperTradingTests(unittest.TestCase):
             )
 
 
+    def test_non_finite_units_are_rejected(self):
+        for invalid_units in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(units=invalid_units):
+                with self.assertRaises(ValueError):
+                    open_position(
+                        self.positions, "EUR/USD", "BUY",
+                        invalid_units, 1.10, 1.09, 1.12
+                    )
+
+    def test_non_finite_prices_are_rejected(self):
+        for invalid_price in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(price=invalid_price):
+                with self.assertRaises(ValueError):
+                    open_position(
+                        self.positions, "EUR/USD", "BUY",
+                        1000, invalid_price, 1.09, 1.12
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
