@@ -4,6 +4,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
+from indicators import calculate_indicators
 
 st.set_page_config(
     page_title="Forex AI Analyst",
@@ -41,61 +42,6 @@ def get_data(symbol, period):
         data.columns = data.columns.get_level_values(0)
 
     return data.dropna()
-
-def calculate_indicators(data):
-    df = data.copy()
-
-    close = df["Close"]
-    high = df["High"]
-    low = df["Low"]
-
-    df["EMA20"] = close.ewm(span=20, adjust=False).mean()
-    df["EMA50"] = close.ewm(span=50, adjust=False).mean()
-    df["EMA200"] = close.ewm(span=200, adjust=False).mean()
-
-    delta = close.diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(
-        alpha=1/14, min_periods=14, adjust=False
-    ).mean()
-
-    avg_loss = loss.ewm(
-        alpha=1/14, min_periods=14, adjust=False
-    ).mean()
-
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    rsi = 100 - (100 / (1 + rs))
-    # A zero average loss means RSI is 100 (unless the market is flat).
-    rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
-    rsi = rsi.mask((avg_loss == 0) & (avg_gain == 0), 50.0)
-    df["RSI"] = rsi
-
-    ema12 = close.ewm(span=12, adjust=False).mean()
-    ema26 = close.ewm(span=26, adjust=False).mean()
-
-    df["MACD"] = ema12 - ema26
-    df["Signal"] = df["MACD"].ewm(
-        span=9, adjust=False
-    ).mean()
-
-    previous_close = close.shift(1)
-
-    true_range = pd.concat(
-        [
-            high - low,
-            (high - previous_close).abs(),
-            (low - previous_close).abs()
-        ],
-        axis=1
-    ).max(axis=1)
-
-    df["ATR"] = true_range.ewm(
-        alpha=1/14, adjust=False
-    ).mean()
-
-    return df
 
 def market_analysis(df):
     last = df.iloc[-1]
