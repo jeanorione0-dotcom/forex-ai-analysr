@@ -157,5 +157,24 @@ class PaperTradingTests(unittest.TestCase):
         self.assertEqual(position["status"], "OPEN")
 
 
+    def test_buy_take_profit_gap_fills_at_bar_open(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        process_bar(self.positions, "EUR/USD", 1.125, 1.13, 1.12, 1.126)
+        self.assertEqual(position["close_reason"], "TAKE_PROFIT_GAP")
+        self.assertAlmostEqual(position["exit_price"], 1.125)
+        self.assertAlmostEqual(position["realized_pnl"], 25.0)
+
+    def test_sell_take_profit_gap_fills_at_bar_open(self):
+        position = open_position(
+            self.positions, "EUR/USD", "SELL", 1000, 1.10, 1.12, 1.08
+        )
+        process_bar(self.positions, "EUR/USD", 1.075, 1.08, 1.07, 1.074)
+        self.assertEqual(position["close_reason"], "TAKE_PROFIT_GAP")
+        self.assertAlmostEqual(position["exit_price"], 1.075)
+        self.assertAlmostEqual(position["realized_pnl"], 25.0)
+
+
 if __name__ == "__main__":
     unittest.main()
