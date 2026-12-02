@@ -11,7 +11,7 @@ from database import (
     update_closed_position,
     update_position_checkpoint,
 )
-from paper_trading import close_position, open_position
+from paper_trading import close_position, open_position, process_bar
 
 
 class PaperTradingDatabaseTests(unittest.TestCase):
@@ -136,6 +136,41 @@ class PaperTradingDatabaseTests(unittest.TestCase):
         self.assertIn("last_checked_at", column_names)
         self.assertEqual(preserved_rows, 1)
         self.assertEqual(migrated_checkpoint, "2026-11-30T00:00:00+00:00")
+
+
+    def test_paper_position_closes_and_persists_after_candle_processing(self):
+        position = open_position(
+            [], "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12,
+            last_checked_at="2026-12-01T00:00:00+00:00",
+        )
+        save_position(position, self.db_path)
+
+        loaded = get_positions("OPEN", self.db_path)[0]
+        process_bar(
+            [loaded], "EUR/USD",
+            1.10, 1.11, 1.095, 1.105,
+        )
+        loaded["last_checked_at"] = "2026-12-02T00:00:00+00:00"
+        update_position_checkpoint(
+            loaded["id"], loaded["last_checked_at"], self.db_path
+        )
+
+        process_bar(
+            [loaded], "EUR/USD",
+            1.105, 1.125, 1.095, 1.12,
+        )
+        self.assertEqual(loaded["status"], "CLOSED")
+        self.assertEqual(loaded["close_reason"], "TAKE_PROFIT")
+        update_closed_position(loaded, self.db_path)
+
+        closed = get_positions("CLOSED", self.db_path)
+        self.assertEqual(len(closed), 1)
+        self.assertAlmostEqual(closed[0]["realized_pnl"], 20.0)
+        events = get_trade_events(db_path=self.db_path)
+        self.assertEqual(
+            [event["event_type"] for event in events],
+            ["CLOSED", "OPENED"],
+        )
 
 
 if __name__ == "__main__":
