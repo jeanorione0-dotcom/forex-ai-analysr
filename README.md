@@ -6,7 +6,7 @@ A Streamlit Forex analysis dashboard with an experimental, broker-free paper-tra
 
 - Seven FX pairs: EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, USD/CAD and NZD/USD.
 - Daily OHLC data via Yahoo Finance.
-- EMA, RSI, MACD and ATR technical indicators.
+- EMA, RSI, MACD and ATR technical indicators in the reusable `indicators.py` module, including defined RSI behaviour for flat and one-directional markets.
 - Rule-based BUY / SELL / NEUTRAL analysis.
 - Virtual position entry and manual close.
 - Stop-loss and take-profit checks against completed daily OHLC candles.
@@ -43,7 +43,8 @@ python -m py_compile app.py paper_trading.py database.py tests/test_paper_tradin
 - Stop/target checks run only when the user presses the update button. They are
   not a continuously running background process.
 - If a daily candle touches both stop-loss and take-profit, the simulator
-  assumes the stop-loss happened first. This conservative assumption is used
+  assumes the stop-loss happened first. Stop gaps are filled at the candle open;
+  favourable take-profit gaps are also filled at the opening price. This conservative assumption is used
   because daily OHLC candles do not reveal the intraday sequence.
 - P&L is reported in the quote currency of each pair. Values in different
   currencies are not added into a single account total.
