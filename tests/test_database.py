@@ -82,5 +82,40 @@ class PaperTradingDatabaseTests(unittest.TestCase):
         self.assertEqual(len(get_trade_events(db_path=self.db_path)), 1)
 
 
+    def test_existing_database_is_migrated_with_candle_checkpoint(self):
+        old_db_path = os.path.join(self.temp_dir.name, "old.sqlite3")
+        with sqlite3.connect(old_db_path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE paper_positions (
+                    id TEXT PRIMARY KEY,
+                    pair TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    units REAL NOT NULL,
+                    entry_price REAL NOT NULL,
+                    stop_loss REAL NOT NULL,
+                    take_profit REAL NOT NULL,
+                    status TEXT NOT NULL,
+                    opened_at TEXT NOT NULL,
+                    exit_price REAL,
+                    closed_at TEXT,
+                    close_reason TEXT,
+                    realized_pnl REAL,
+                    pnl_currency TEXT NOT NULL
+                )
+                """
+            )
+
+        initialize_database(old_db_path)
+
+        with sqlite3.connect(old_db_path) as connection:
+            column_names = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(paper_positions)"
+                ).fetchall()
+            }
+        self.assertIn("last_checked_at", column_names)
+
+
 if __name__ == "__main__":
     unittest.main()
