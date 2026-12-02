@@ -5,6 +5,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from indicators import calculate_indicators
+from market_data import normalize_ohlc
 
 st.set_page_config(
     page_title="Forex AI Analyst",
@@ -38,10 +39,7 @@ def get_data(symbol, period):
     if data.empty:
         return pd.DataFrame()
 
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
-
-    return data.dropna()
+    return normalize_ohlc(data)
 
 def market_analysis(df):
     last = df.iloc[-1]
