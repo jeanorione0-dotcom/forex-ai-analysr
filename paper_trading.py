@@ -31,6 +31,7 @@ def open_position(
     entry_price: float,
     stop_loss: float,
     take_profit: float,
+    last_checked_at: str | None = None,
 ) -> dict[str, Any]:
     """Open a virtual Forex position and append it to the supplied ledger."""
     normalized_side = side.upper()
@@ -64,6 +65,7 @@ def open_position(
         "close_reason": None,
         "realized_pnl": None,
         "pnl_currency": pair.split("/")[1],
+        "last_checked_at": last_checked_at or datetime.now(timezone.utc).isoformat(),
     }
     positions.append(position)
     return position
