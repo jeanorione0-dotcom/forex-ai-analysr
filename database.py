@@ -63,6 +63,7 @@ def initialize_database(db_path: str | os.PathLike[str] | None = None) -> None:
                 close_reason TEXT,
                 realized_pnl REAL,
                 pnl_currency TEXT NOT NULL,
+                last_checked_at TEXT,
                 CHECK (
                     (side = 'BUY' AND stop_loss < entry_price AND entry_price < take_profit)
                     OR
@@ -71,6 +72,15 @@ def initialize_database(db_path: str | os.PathLike[str] | None = None) -> None:
             )
             """
         )
+        columns = {
+            row["name"] for row in
+            connection.execute("PRAGMA table_info(paper_positions)").fetchall()
+        }
+        if "last_checked_at" not in columns:
+            connection.execute(
+                "ALTER TABLE paper_positions ADD COLUMN last_checked_at TEXT"
+            )
+
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_paper_positions_status_opened
@@ -112,16 +122,17 @@ def save_position(
         raise ValueError("position is missing required fields")
     if position["status"] != "OPEN":
         raise ValueError("only an OPEN position can be inserted")
+    checkpoint = position.get("last_checked_at") or position["opened_at"]
 
     with _connection(db_path) as connection:
         connection.execute(
             """
             INSERT INTO paper_positions (
                 id, pair, side, units, entry_price, stop_loss, take_profit,
-                status, opened_at, pnl_currency
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                status, opened_at, pnl_currency, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            tuple(position[key] for key in required),
+            tuple(position[key] for key in required) + (checkpoint,),
         )
         connection.execute(
             """
@@ -134,6 +145,24 @@ def save_position(
                 float(position["entry_price"]), position["pnl_currency"],
             ),
         )
+
+
+def update_position_checkpoint(
+    position_id: str,
+    checkpoint: str,
+    db_path: str | os.PathLike[str] | None = None,
+) -> None:
+    """Remember the latest OHLC candle evaluated for an open position."""
+    with _connection(db_path) as connection:
+        cursor = connection.execute(
+            """
+            UPDATE paper_positions SET last_checked_at = ?
+            WHERE id = ? AND status = 'OPEN'
+            """,
+            (checkpoint, position_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("open position not found while updating checkpoint")
 
 
 def update_closed_position(
@@ -150,12 +179,13 @@ def update_closed_position(
             """
             UPDATE paper_positions
             SET status = 'CLOSED', exit_price = ?, closed_at = ?,
-                close_reason = ?, realized_pnl = ?
+                close_reason = ?, realized_pnl = ?, last_checked_at = ?
             WHERE id = ? AND status = 'OPEN'
             """,
             (
                 float(position["exit_price"]), position["closed_at"],
                 position["close_reason"], float(position["realized_pnl"]),
+                position.get("last_checked_at") or position["closed_at"],
                 position["id"],
             ),
         )
