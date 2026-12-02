@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 
@@ -75,7 +76,7 @@ class PaperTradingDatabaseTests(unittest.TestCase):
         position = self.make_position()
         save_position(position, self.db_path)
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             save_position(position, self.db_path)
 
         self.assertEqual(len(get_trade_events(db_path=self.db_path)), 1)
