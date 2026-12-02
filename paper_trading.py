@@ -8,6 +8,7 @@ a single account balance.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 from uuid import uuid4
 
@@ -17,8 +18,8 @@ VALID_SIDES = {"BUY", "SELL"}
 
 def _positive_number(value: float, field: str) -> float:
     number = float(value)
-    if number <= 0:
-        raise ValueError(f"{field} must be greater than zero")
+    if not isfinite(number) or number <= 0:
+        raise ValueError(f"{field} must be a finite number greater than zero")
     return number
 
 
