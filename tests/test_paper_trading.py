@@ -75,5 +75,51 @@ class PaperTradingTests(unittest.TestCase):
                     )
 
 
+    def test_take_profit_closes_sell(self):
+        position = open_position(
+            self.positions, "EUR/USD", "SELL", 1000, 1.10, 1.12, 1.08
+        )
+        process_price(self.positions, "EUR/USD", 1.075)
+        self.assertEqual(position["status"], "CLOSED")
+        self.assertEqual(position["close_reason"], "TAKE_PROFIT")
+        self.assertAlmostEqual(position["realized_pnl"], 20.0)
+
+    def test_stop_loss_closes_buy(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        process_price(self.positions, "EUR/USD", 1.075)
+        self.assertEqual(position["status"], "CLOSED")
+        self.assertEqual(position["close_reason"], "STOP_LOSS")
+        self.assertAlmostEqual(position["realized_pnl"], -10.0)
+
+    def test_unrelated_pair_price_does_not_close_position(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        process_price(self.positions, "GBP/USD", 1.125)
+        self.assertEqual(position["status"], "OPEN")
+
+    def test_non_finite_exit_price_is_rejected(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        with self.assertRaises(ValueError):
+            close_position(self.positions, position["id"], float("nan"))
+        self.assertEqual(position["status"], "OPEN")
+
+    def test_unknown_position_id_is_rejected(self):
+        with self.assertRaises(KeyError):
+            close_position(self.positions, "missing-id", 1.10)
+
+    def test_already_closed_position_cannot_be_closed_twice(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        close_position(self.positions, position["id"], 1.105)
+        with self.assertRaises(ValueError):
+            close_position(self.positions, position["id"], 1.11)
+
+
 if __name__ == "__main__":
     unittest.main()
