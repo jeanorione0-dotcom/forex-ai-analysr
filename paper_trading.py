@@ -133,3 +133,61 @@ def unrealized_pnl(position: dict[str, Any], current_price: float) -> float:
     if position["status"] != "OPEN":
         return 0.0
     return calculate_pnl(position, current_price)
+
+
+
+def process_bar(
+    positions: list[dict[str, Any]],
+    pair: str,
+    open_price: float,
+    high_price: float,
+    low_price: float,
+    close_price: float,
+) -> list[dict[str, Any]]:
+    """Evaluate one OHLC candle against open positions.
+
+    If both SL and TP are touched in the same candle, the simulator assumes
+    the stop was hit first (conservative; intrabar order is unknowable from D1
+    OHLC alone). If price gaps through a stop at the candle open, the fill is
+    the opening price, not the more favourable stop level.
+    """
+    bar_open = _positive_number(open_price, "open_price")
+    bar_high = _positive_number(high_price, "high_price")
+    bar_low = _positive_number(low_price, "low_price")
+    bar_close = _positive_number(close_price, "close_price")
+
+    if bar_low > bar_high:
+        raise ValueError("low_price cannot be greater than high_price")
+    if not (bar_low <= bar_open <= bar_high):
+        raise ValueError("open_price must be between low_price and high_price")
+    if not (bar_low <= bar_close <= bar_high):
+        raise ValueError("close_price must be between low_price and high_price")
+
+    for position in positions:
+        if position["pair"] != pair or position["status"] != "OPEN":
+            continue
+
+        side = position["side"]
+        stop = float(position["stop_loss"])
+        target = float(position["take_profit"])
+
+        if side == "BUY":
+            if bar_open <= stop:
+                close_position(positions, position["id"], bar_open, "STOP_LOSS_GAP")
+            elif bar_open >= target:
+                close_position(positions, position["id"], target, "TAKE_PROFIT")
+            elif bar_low <= stop:
+                close_position(positions, position["id"], stop, "STOP_LOSS")
+            elif bar_high >= target:
+                close_position(positions, position["id"], target, "TAKE_PROFIT")
+        else:
+            if bar_open >= stop:
+                close_position(positions, position["id"], bar_open, "STOP_LOSS_GAP")
+            elif bar_open <= target:
+                close_position(positions, position["id"], target, "TAKE_PROFIT")
+            elif bar_high >= stop:
+                close_position(positions, position["id"], stop, "STOP_LOSS")
+            elif bar_low <= target:
+                close_position(positions, position["id"], target, "TAKE_PROFIT")
+
+    return positions
