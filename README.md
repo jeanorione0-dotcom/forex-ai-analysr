@@ -1,0 +1,62 @@
+# Forex AI Analyst
+
+A Streamlit Forex analysis dashboard with an experimental, broker-free paper-trading module.
+
+## Current scope
+
+- Seven FX pairs: EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, USD/CAD and NZD/USD.
+- Daily OHLC data via Yahoo Finance.
+- EMA, RSI, MACD and ATR technical indicators.
+- Rule-based BUY / SELL / NEUTRAL analysis.
+- Virtual position entry and manual close.
+- Stop-loss and take-profit checks against completed daily OHLC candles.
+- SQLite ledger and append-only paper-trading event history.
+
+## Run locally
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+The paper-trading database is created at `data/forex_ai.sqlite3` by default.
+Set `FOREX_AI_DB_PATH` to a path on persistent storage when running in a
+hosted environment. Some application hosts use ephemeral filesystems, where a
+local SQLite file may be lost after a restart or redeployment.
+
+The local `data/` directory and SQLite files are excluded by `.gitignore`;
+never commit a runtime database to the repository.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+python -m py_compile app.py paper_trading.py database.py tests/test_paper_trading.py tests/test_database.py
+```
+
+## Important limitations
+
+- Paper trading only. There is no broker integration and no route to send live orders.
+- The data feed is Yahoo Finance daily data, not a real-time execution feed.
+- Stop/target checks run only when the user presses the update button. They are
+  not a continuously running background process.
+- If a daily candle touches both stop-loss and take-profit, the simulator
+  assumes the stop-loss happened first. This conservative assumption is used
+  because daily OHLC candles do not reveal the intraday sequence.
+- P&L is reported in the quote currency of each pair. Values in different
+  currencies are not added into a single account total.
+- Spread, commission, swap, slippage, margin, conversion to account currency
+  and financing costs are not modelled yet.
+- The SQLite ledger is currently a single shared ledger for this installation.
+  Do not expose this version as a multi-user service until authentication and
+  per-user portfolio isolation have been implemented.
+- This is an experimental software project, not a claim of predictive
+  performance or profitability.
+
+## Development
+
+The protected baseline is `main`. Paper-trading work is developed on
+`feature/paper-trading`; the pre-paper-trading baseline is preserved on
+`backup/pre-paper-trading-2026-12-02`.
