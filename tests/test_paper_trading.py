@@ -3,6 +3,7 @@ import unittest
 from paper_trading import (
     close_position,
     open_position,
+    process_bar,
     process_price,
     unrealized_pnl,
 )
@@ -119,6 +120,41 @@ class PaperTradingTests(unittest.TestCase):
         close_position(self.positions, position["id"], 1.105)
         with self.assertRaises(ValueError):
             close_position(self.positions, position["id"], 1.11)
+
+
+    def test_same_candle_hits_stop_and_target_stop_wins(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        process_bar(self.positions, "EUR/USD", 1.10, 1.125, 1.085, 1.11)
+        self.assertEqual(position["status"], "CLOSED")
+        self.assertEqual(position["close_reason"], "STOP_LOSS")
+        self.assertAlmostEqual(position["realized_pnl"], -10.0)
+
+    def test_buy_stop_gap_fills_at_bar_open(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        process_bar(self.positions, "EUR/USD", 1.075, 1.08, 1.07, 1.078)
+        self.assertEqual(position["close_reason"], "STOP_LOSS_GAP")
+        self.assertAlmostEqual(position["exit_price"], 1.075)
+        self.assertAlmostEqual(position["realized_pnl"], -25.0)
+
+    def test_sell_take_profit_from_intraday_low(self):
+        position = open_position(
+            self.positions, "EUR/USD", "SELL", 1000, 1.10, 1.12, 1.08
+        )
+        process_bar(self.positions, "EUR/USD", 1.10, 1.105, 1.075, 1.09)
+        self.assertEqual(position["close_reason"], "TAKE_PROFIT")
+        self.assertAlmostEqual(position["realized_pnl"], 20.0)
+
+    def test_invalid_ohlc_bar_is_rejected(self):
+        position = open_position(
+            self.positions, "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12
+        )
+        with self.assertRaises(ValueError):
+            process_bar(self.positions, "EUR/USD", 1.10, 1.09, 1.11, 1.10)
+        self.assertEqual(position["status"], "OPEN")
 
 
 if __name__ == "__main__":
