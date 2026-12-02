@@ -379,157 +379,265 @@ else:
 
 
 # ---------------------------------------------------------------------------
-# PAPER TRADING (virtual only; no broker connection and no real orders)
+# PAPER TRADING (virtual only; SQLite persistence; no broker connection)
 # ---------------------------------------------------------------------------
-from paper_trading import open_position, close_position, process_price, unrealized_pnl
-
-if "paper_positions" not in st.session_state:
-    st.session_state.paper_positions = []
+from paper_trading import open_position, process_bar, unrealized_pnl
+from database import (
+    initialize_database,
+    save_position,
+    get_positions,
+    get_trade_events,
+    update_closed_position,
+    update_position_checkpoint,
+)
 
 st.divider()
 st.header("🧪 Paper Trading — conto virtuale")
 st.caption(
-    "Solo simulazione. I prezzi provengono da Yahoo Finance e possono essere "
-    "ritardati. P&L lordo nella valuta quotata della coppia; spread, swap, "
-    "commissioni e slippage non sono ancora inclusi."
+    "Solo simulazione: nessun broker e nessun ordine reale. La verifica "
+    "automatica usa candele giornaliere Yahoo Finance. Spread, commissioni, "
+    "swap e slippage non sono ancora inclusi. Il P&L è espresso nella valuta "
+    "quotata della coppia e non viene sommato tra valute differenti."
 )
 
-paper_pair = st.selectbox(
-    "Coppia per la simulazione",
-    list(PAIRS.keys()),
-    key="paper_pair"
-)
-
-paper_left, paper_right = st.columns(2)
-
-with paper_left:
-    st.subheader("Apri posizione virtuale")
-    with st.form("paper_open_form"):
-        paper_side = st.selectbox("Direzione", ["BUY", "SELL"])
-        paper_units = st.number_input(
-            "Unità della valuta base", min_value=1.0, value=1000.0, step=1000.0
-        )
-        submit_open = st.form_submit_button("Apri posizione virtuale")
-
-    if submit_open:
-        try:
-            latest = get_data(PAIRS[paper_pair], "1y")
-            if latest.empty:
-                st.error("Non sono disponibili dati per questa coppia.")
-            else:
-                enriched = calculate_indicators(latest).dropna()
-                if enriched.empty:
-                    st.error("Dati insufficienti per calcolare ATR.")
-                else:
-                    market_price = float(enriched.iloc[-1]["Close"])
-                    market_atr = float(enriched.iloc[-1]["ATR"])
-                    if not np.isfinite(market_atr) or market_atr <= 0:
-                        st.error("ATR non valido: posizione non aperta.")
-                    else:
-                        distance = market_atr * risk_multiplier
-                        if paper_side == "BUY":
-                            sl = market_price - distance
-                            tp = market_price + distance * reward_ratio
-                        else:
-                            sl = market_price + distance
-                            tp = market_price - distance * reward_ratio
-
-                        position = open_position(
-                            st.session_state.paper_positions,
-                            paper_pair,
-                            paper_side,
-                            paper_units,
-                            market_price,
-                            sl,
-                            tp,
-                        )
-                        st.success(
-                            f"Posizione virtuale aperta: {paper_side} {paper_pair} "
-                            f"a {market_price:.5f}. ID: {position['id'][:8]}"
-                        )
-        except Exception as error:
-            st.error(f"Impossibile aprire la posizione simulata: {error}")
-
-with paper_right:
-    st.subheader("Aggiorna e gestisci")
-    if st.button("Aggiorna prezzo e controlla Stop/Target", key="paper_refresh"):
-        try:
-            active_pairs = sorted({
-                p["pair"] for p in st.session_state.paper_positions
-                if p["status"] == "OPEN"
-            })
-            if not active_pairs:
-                st.info("Non ci sono posizioni aperte.")
-            else:
-                for active_pair in active_pairs:
-                    latest = get_data(PAIRS[active_pair], "1mo")
-                    if not latest.empty:
-                        current = float(latest["Close"].dropna().iloc[-1])
-                        process_price(
-                            st.session_state.paper_positions, active_pair, current
-                        )
-                st.success("Prezzi controllati. Verifica lo stato delle posizioni qui sotto.")
-        except Exception as error:
-            st.error(f"Errore durante l'aggiornamento: {error}")
-
-    open_positions = [
-        p for p in st.session_state.paper_positions if p["status"] == "OPEN"
-    ]
-    if open_positions:
-        selected_id = st.selectbox(
-            "Posizione da chiudere manualmente",
-            [p["id"] for p in open_positions],
-            format_func=lambda value: next(
-                f"{p['pair']} {p['side']} — {p['id'][:8]}"
-                for p in open_positions if p["id"] == value
-            ),
-        )
-        if st.button("Chiudi posizione selezionata", key="paper_close"):
-            try:
-                selected = next(p for p in open_positions if p["id"] == selected_id)
-                latest = get_data(PAIRS[selected["pair"]], "1mo")
-                if latest.empty:
-                    st.error("Prezzo non disponibile: posizione lasciata aperta.")
-                else:
-                    current = float(latest["Close"].dropna().iloc[-1])
-                    close_position(
-                        st.session_state.paper_positions, selected_id, current,
-                        "MANUAL"
-                    )
-                    st.success(f"Posizione chiusa al prezzo {current:.5f}.")
-            except Exception as error:
-                st.error(f"Impossibile chiudere la posizione: {error}")
-    else:
-        st.info("Nessuna posizione virtuale aperta.")
-
-st.subheader("Registro delle posizioni")
-if st.session_state.paper_positions:
-    view_rows = []
-    for position in st.session_state.paper_positions:
-        row = dict(position)
-        if position["status"] == "OPEN":
-            latest = get_data(PAIRS[position["pair"]], "1mo")
-            if not latest.empty:
-                current = float(latest["Close"].dropna().iloc[-1])
-                row["current_price"] = current
-                row["unrealized_pnl"] = unrealized_pnl(position, current)
-            else:
-                row["current_price"] = np.nan
-                row["unrealized_pnl"] = np.nan
-        else:
-            row["current_price"] = position["exit_price"]
-            row["unrealized_pnl"] = 0.0
-        view_rows.append(row)
-
-    ledger = pd.DataFrame(view_rows)
-    st.dataframe(
-        ledger[
-            ["pair", "side", "units", "entry_price", "current_price",
-             "stop_loss", "take_profit", "status", "unrealized_pnl",
-             "realized_pnl", "pnl_currency", "close_reason"]
-        ],
-        use_container_width=True,
-        hide_index=True,
+try:
+    initialize_database()
+    paper_db_ready = True
+except Exception as db_error:
+    paper_db_ready = False
+    st.error(
+        "Database Paper Trading non disponibile. Le posizioni non verranno "
+        f"aperte finché il database non sarà accessibile. Dettaglio: {db_error}"
     )
-else:
-    st.info("Il registro è vuoto. Apri una posizione virtuale per iniziare.")
+
+if paper_db_ready:
+    paper_pair = st.selectbox(
+        "Coppia per la simulazione",
+        list(PAIRS.keys()),
+        key="paper_pair"
+    )
+
+    paper_left, paper_right = st.columns(2)
+
+    with paper_left:
+        st.subheader("Apri posizione virtuale")
+        with st.form("paper_open_form"):
+            paper_side = st.selectbox("Direzione", ["BUY", "SELL"])
+            paper_units = st.number_input(
+                "Unità della valuta base",
+                min_value=1.0,
+                value=1000.0,
+                step=1000.0
+            )
+            submit_open = st.form_submit_button("Apri posizione virtuale")
+
+        if submit_open:
+            try:
+                latest = get_data(PAIRS[paper_pair], "1y")
+                if latest.empty:
+                    st.error("Non sono disponibili dati per questa coppia.")
+                else:
+                    enriched = calculate_indicators(latest).dropna()
+                    if enriched.empty:
+                        st.error("Dati insufficienti per calcolare ATR.")
+                    else:
+                        market_row = enriched.iloc[-1]
+                        market_price = float(market_row["Close"])
+                        market_atr = float(market_row["ATR"])
+                        if not np.isfinite(market_price) or market_price <= 0:
+                            st.error("Prezzo di ingresso non valido.")
+                        elif not np.isfinite(market_atr) or market_atr <= 0:
+                            st.error("ATR non valido: posizione non aperta.")
+                        else:
+                            distance = market_atr * risk_multiplier
+                            if paper_side == "BUY":
+                                sl = market_price - distance
+                                tp = market_price + distance * reward_ratio
+                            else:
+                                sl = market_price + distance
+                                tp = market_price - distance * reward_ratio
+
+                            entry_bar_time = pd.Timestamp(enriched.index[-1]).isoformat()
+                            position = open_position(
+                                [],
+                                paper_pair,
+                                paper_side,
+                                paper_units,
+                                market_price,
+                                sl,
+                                tp,
+                                last_checked_at=entry_bar_time,
+                            )
+                            save_position(position)
+                            st.success(
+                                f"Posizione virtuale salvata: {paper_side} "
+                                f"{paper_pair} a {market_price:.5f}. "
+                                f"ID: {position['id'][:8]}"
+                            )
+            except Exception as error:
+                st.error(f"Impossibile aprire la posizione simulata: {error}")
+
+    with paper_right:
+        st.subheader("Aggiorna e gestisci")
+        if st.button(
+            "Aggiorna prezzi e controlla Stop/Target",
+            key="paper_refresh"
+        ):
+            try:
+                active = get_positions("OPEN")
+                if not active:
+                    st.info("Non ci sono posizioni aperte.")
+                else:
+                    results = []
+                    for active_pair in sorted({p["pair"] for p in active}):
+                        market_data = get_data(PAIRS[active_pair], "5y").dropna()
+                        if market_data.empty:
+                            results.append(
+                                f"{active_pair}: dati non disponibili, posizioni invariate"
+                            )
+                            continue
+
+                        pair_positions = [
+                            p for p in active if p["pair"] == active_pair
+                        ]
+                        for position in pair_positions:
+                            checkpoint_value = position.get("last_checked_at")
+                            checkpoint = (
+                                pd.Timestamp(checkpoint_value)
+                                if checkpoint_value else None
+                            )
+                            if checkpoint is not None:
+                                if checkpoint.tzinfo is None:
+                                    checkpoint = checkpoint.tz_localize("UTC")
+                                else:
+                                    checkpoint = checkpoint.tz_convert("UTC")
+
+                            checked = 0
+                            for bar_time, bar in market_data.sort_index().iterrows():
+                                candle_time = pd.Timestamp(bar_time)
+                                if candle_time.tzinfo is None:
+                                    candle_time = candle_time.tz_localize("UTC")
+                                else:
+                                    candle_time = candle_time.tz_convert("UTC")
+                                if checkpoint is not None and candle_time <= checkpoint:
+                                    continue
+
+                                process_bar(
+                                    [position],
+                                    active_pair,
+                                    float(bar["Open"]),
+                                    float(bar["High"]),
+                                    float(bar["Low"]),
+                                    float(bar["Close"]),
+                                )
+                                position["last_checked_at"] = candle_time.isoformat()
+                                checked += 1
+
+                                if position["status"] == "CLOSED":
+                                    update_closed_position(position)
+                                    break
+                                update_position_checkpoint(
+                                    position["id"], position["last_checked_at"]
+                                )
+                                checkpoint = candle_time
+
+                            results.append(
+                                f"{active_pair} {position['id'][:8]}: "
+                                f"{checked} candele controllate, stato {position['status']}"
+                            )
+                    for result in results:
+                        st.write(result)
+                    st.success("Controllo delle candele completato.")
+            except Exception as error:
+                st.error(f"Errore durante l'aggiornamento: {error}")
+
+        open_positions_for_close = get_positions("OPEN")
+        if open_positions_for_close:
+            selected_id = st.selectbox(
+                "Posizione da chiudere manualmente",
+                [p["id"] for p in open_positions_for_close],
+                format_func=lambda value: next(
+                    f"{p['pair']} {p['side']} — {p['id'][:8]}"
+                    for p in open_positions_for_close if p["id"] == value
+                ),
+            )
+            if st.button("Chiudi posizione selezionata", key="paper_close"):
+                try:
+                    selected = next(
+                        p for p in open_positions_for_close if p["id"] == selected_id
+                    )
+                    latest = get_data(PAIRS[selected["pair"]], "1mo")
+                    if latest.empty:
+                        st.error(
+                            "Prezzo giornaliero non disponibile: posizione lasciata aperta."
+                        )
+                    else:
+                        current = float(latest["Close"].dropna().iloc[-1])
+                        closed = dict(selected)
+                        from paper_trading import close_position
+                        close_position(
+                            [closed], selected_id, current, "MANUAL"
+                        )
+                        update_closed_position(closed)
+                        st.success(
+                            f"Posizione chiusa virtualmente all'ultimo close "
+                            f"giornaliero disponibile: {current:.5f}."
+                        )
+                except Exception as error:
+                    st.error(f"Impossibile chiudere la posizione: {error}")
+        else:
+            st.info("Nessuna posizione virtuale aperta.")
+
+    st.subheader("Registro persistente delle posizioni")
+    all_positions = get_positions()
+    if all_positions:
+        view_rows = []
+        current_prices = {}
+        for active_pair in sorted({
+            p["pair"] for p in all_positions if p["status"] == "OPEN"
+        }):
+            quote = get_data(PAIRS[active_pair], "1mo")
+            if not quote.empty:
+                current_prices[active_pair] = float(
+                    quote["Close"].dropna().iloc[-1]
+                )
+
+        for position in all_positions:
+            row = dict(position)
+            if position["status"] == "OPEN":
+                current_price = current_prices.get(position["pair"])
+                row["current_price"] = (
+                    current_price if current_price is not None else np.nan
+                )
+                row["unrealized_pnl"] = (
+                    unrealized_pnl(position, current_price)
+                    if current_price is not None else np.nan
+                )
+            else:
+                row["current_price"] = position["exit_price"]
+                row["unrealized_pnl"] = 0.0
+            view_rows.append(row)
+
+        ledger = pd.DataFrame(view_rows)
+        st.dataframe(
+            ledger[
+                ["pair", "side", "units", "entry_price", "current_price",
+                 "stop_loss", "take_profit", "status", "unrealized_pnl",
+                 "realized_pnl", "pnl_currency", "close_reason"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("Il registro è vuoto. Apri una posizione virtuale per iniziare.")
+
+    st.subheader("Storico eventi")
+    events = get_trade_events(limit=100)
+    if events:
+        st.dataframe(
+            pd.DataFrame(events),
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("Nessun evento registrato.")
