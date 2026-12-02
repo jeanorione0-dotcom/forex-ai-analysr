@@ -378,6 +378,18 @@ else:
     )
 
 
+
+def _completed_daily_bars(frame):
+    """Exclude the current UTC day's still-forming daily candle."""
+    if frame.empty:
+        return frame
+    utc_index = pd.to_datetime(frame.index, utc=True)
+    today_utc = pd.Timestamp.now(tz="UTC").date()
+    completed_mask = [timestamp.date() < today_utc for timestamp in utc_index]
+    return frame.loc[completed_mask]
+
+
+
 # ---------------------------------------------------------------------------
 # PAPER TRADING (virtual only; SQLite persistence; no broker connection)
 # ---------------------------------------------------------------------------
@@ -433,7 +445,7 @@ if paper_db_ready:
 
         if submit_open:
             try:
-                latest = get_data(PAIRS[paper_pair], "1y")
+                latest = _completed_daily_bars(get_data(PAIRS[paper_pair], "1y"))
                 if latest.empty:
                     st.error("Non sono disponibili dati per questa coppia.")
                 else:
@@ -490,7 +502,7 @@ if paper_db_ready:
                 else:
                     results = []
                     for active_pair in sorted({p["pair"] for p in active}):
-                        market_data = get_data(PAIRS[active_pair], "5y").dropna()
+                        market_data = _completed_daily_bars(get_data(PAIRS[active_pair], "5y").dropna())
                         if market_data.empty:
                             results.append(
                                 f"{active_pair}: dati non disponibili, posizioni invariate"
@@ -566,7 +578,7 @@ if paper_db_ready:
                     selected = next(
                         p for p in open_positions_for_close if p["id"] == selected_id
                     )
-                    latest = get_data(PAIRS[selected["pair"]], "1mo")
+                    latest = _completed_daily_bars(get_data(PAIRS[selected["pair"]], "1mo"))
                     if latest.empty:
                         st.error(
                             "Prezzo giornaliero non disponibile: posizione lasciata aperta."
