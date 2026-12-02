@@ -177,7 +177,7 @@ def process_bar(
             if bar_open <= stop:
                 close_position(positions, position["id"], bar_open, "STOP_LOSS_GAP")
             elif bar_open >= target:
-                close_position(positions, position["id"], target, "TAKE_PROFIT")
+                close_position(positions, position["id"], bar_open, "TAKE_PROFIT_GAP")
             elif bar_low <= stop:
                 close_position(positions, position["id"], stop, "STOP_LOSS")
             elif bar_high >= target:
@@ -186,7 +186,7 @@ def process_bar(
             if bar_open >= stop:
                 close_position(positions, position["id"], bar_open, "STOP_LOSS_GAP")
             elif bar_open <= target:
-                close_position(positions, position["id"], target, "TAKE_PROFIT")
+                close_position(positions, position["id"], bar_open, "TAKE_PROFIT_GAP")
             elif bar_high >= stop:
                 close_position(positions, position["id"], stop, "STOP_LOSS")
             elif bar_low <= target:
