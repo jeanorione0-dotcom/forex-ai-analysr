@@ -1,0 +1,85 @@
+import os
+import tempfile
+import unittest
+
+from database import (
+    get_positions,
+    get_trade_events,
+    initialize_database,
+    save_position,
+    update_closed_position,
+    update_position_checkpoint,
+)
+from paper_trading import close_position, open_position
+
+
+class PaperTradingDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, "paper.sqlite3")
+        initialize_database(self.db_path)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def make_position(self):
+        return open_position(
+            [], "EUR/USD", "BUY", 1000, 1.10, 1.09, 1.12,
+            last_checked_at="2026-12-01T00:00:00+00:00",
+        )
+
+    def test_position_survives_database_reopen(self):
+        position = self.make_position()
+        save_position(position, self.db_path)
+
+        loaded = get_positions("OPEN", self.db_path)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["id"], position["id"])
+        self.assertEqual(loaded[0]["last_checked_at"], "2026-12-01T00:00:00+00:00")
+
+    def test_checkpoint_is_persisted(self):
+        position = self.make_position()
+        save_position(position, self.db_path)
+        checkpoint = "2026-12-02T00:00:00+00:00"
+
+        update_position_checkpoint(position["id"], checkpoint, self.db_path)
+
+        loaded = get_positions("OPEN", self.db_path)[0]
+        self.assertEqual(loaded["last_checked_at"], checkpoint)
+
+    def test_close_is_persisted_and_audited(self):
+        position = self.make_position()
+        save_position(position, self.db_path)
+        close_position([position], position["id"], 1.105, "MANUAL")
+        update_closed_position(position, self.db_path)
+
+        loaded = get_positions("CLOSED", self.db_path)
+        self.assertEqual(len(loaded), 1)
+        self.assertAlmostEqual(loaded[0]["realized_pnl"], 5.0)
+
+        events = get_trade_events(db_path=self.db_path)
+        self.assertEqual([event["event_type"] for event in events], ["CLOSED", "OPENED"])
+
+    def test_cannot_close_a_database_position_twice(self):
+        position = self.make_position()
+        save_position(position, self.db_path)
+        close_position([position], position["id"], 1.105, "MANUAL")
+        update_closed_position(position, self.db_path)
+
+        with self.assertRaises(ValueError):
+            update_closed_position(position, self.db_path)
+
+        self.assertEqual(len(get_trade_events(db_path=self.db_path)), 2)
+
+    def test_duplicate_position_id_is_rejected(self):
+        position = self.make_position()
+        save_position(position, self.db_path)
+
+        with self.assertRaises(Exception):
+            save_position(position, self.db_path)
+
+        self.assertEqual(len(get_trade_events(db_path=self.db_path)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
