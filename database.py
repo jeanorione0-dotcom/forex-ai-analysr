@@ -81,6 +81,16 @@ def initialize_database(db_path: str | os.PathLike[str] | None = None) -> None:
                 "ALTER TABLE paper_positions ADD COLUMN last_checked_at TEXT"
             )
 
+        # Legacy open positions must not be evaluated against candles from
+        # before their recorded entry date after a schema upgrade.
+        connection.execute(
+            """
+            UPDATE paper_positions
+            SET last_checked_at = opened_at
+            WHERE last_checked_at IS NULL
+            """
+        )
+
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_paper_positions_status_opened
