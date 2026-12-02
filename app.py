@@ -115,7 +115,13 @@ if st.button("🚀 ANALYZE MARKET", type="primary"):
                 st.stop()
 
             df = calculate_indicators(raw)
-            df = df.dropna()
+            df = df.dropna(
+                subset=[
+                    "Open", "High", "Low", "Close",
+                    "EMA20", "EMA50", "EMA200",
+                    "RSI", "MACD", "Signal", "ATR",
+                ]
+            )
 
             if len(df) < 2:
                 st.error("Not enough data for analysis.")
@@ -399,7 +405,7 @@ if paper_db_ready:
                 if latest.empty:
                     st.error("Non sono disponibili dati per questa coppia.")
                 else:
-                    enriched = calculate_indicators(latest).dropna()
+                    enriched = calculate_indicators(latest).dropna(subset=["Open", "High", "Low", "Close", "ATR"])
                     if enriched.empty:
                         st.error("Dati insufficienti per calcolare ATR.")
                     else:
@@ -452,7 +458,7 @@ if paper_db_ready:
                 else:
                     results = []
                     for active_pair in sorted({p["pair"] for p in active}):
-                        market_data = _completed_daily_bars(get_data(PAIRS[active_pair], "5y").dropna())
+                        market_data = _completed_daily_bars(get_data(PAIRS[active_pair], "5y"))
                         if market_data.empty:
                             results.append(
                                 f"{active_pair}: dati non disponibili, posizioni invariate"
