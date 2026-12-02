@@ -406,10 +406,12 @@ from database import (
 st.divider()
 st.header("🧪 Paper Trading — conto virtuale")
 st.caption(
-    "Solo simulazione: nessun broker e nessun ordine reale. La verifica "
-    "automatica usa candele giornaliere Yahoo Finance. Spread, commissioni, "
-    "swap e slippage non sono ancora inclusi. Il P&L è espresso nella valuta "
-    "quotata della coppia e non viene sommato tra valute differenti."
+    "Solo simulazione: nessun broker e nessun ordine reale. I controlli "
+    "sugli Stop/Target usano candele giornaliere Yahoo Finance e richiedono "
+    "l'aggiornamento manuale. Spread, commissioni, swap e slippage non sono "
+    "ancora inclusi. Il P&L resta nella valuta quotata della coppia. "
+    "Registro condiviso per questa installazione: non esporre a più utenti "
+    "finché non implementiamo account e separazione dei portafogli."
 )
 
 try:
