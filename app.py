@@ -381,7 +381,7 @@ else:
 # ---------------------------------------------------------------------------
 # PAPER TRADING (virtual only; SQLite persistence; no broker connection)
 # ---------------------------------------------------------------------------
-from paper_trading import open_position, process_bar, unrealized_pnl
+from paper_trading import open_position, close_position, process_bar, unrealized_pnl
 from database import (
     initialize_database,
     save_position,
@@ -574,7 +574,6 @@ if paper_db_ready:
                     else:
                         current = float(latest["Close"].dropna().iloc[-1])
                         closed = dict(selected)
-                        from paper_trading import close_position
                         close_position(
                             [closed], selected_id, current, "MANUAL"
                         )
