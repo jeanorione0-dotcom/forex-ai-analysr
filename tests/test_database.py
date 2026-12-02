@@ -129,8 +129,13 @@ class PaperTradingDatabaseTests(unittest.TestCase):
             preserved_rows = connection.execute(
                 "SELECT COUNT(*) FROM paper_positions"
             ).fetchone()[0]
+            migrated_checkpoint = connection.execute(
+                "SELECT last_checked_at FROM paper_positions WHERE id = ?",
+                ("legacy-position",),
+            ).fetchone()[0]
         self.assertIn("last_checked_at", column_names)
         self.assertEqual(preserved_rows, 1)
+        self.assertEqual(migrated_checkpoint, "2026-11-30T00:00:00+00:00")
 
 
 if __name__ == "__main__":
