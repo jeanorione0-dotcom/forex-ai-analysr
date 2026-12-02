@@ -5,8 +5,9 @@ A Streamlit Forex analysis dashboard with an experimental, broker-free paper-tra
 ## Current scope
 
 - Seven FX pairs: EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, USD/CAD and NZD/USD.
-- Daily OHLC data via Yahoo Finance.
+- Daily OHLC data via Yahoo Finance, with normalization for both common MultiIndex column layouts.
 - EMA, RSI, MACD and ATR technical indicators in the reusable `indicators.py` module, including defined RSI behaviour for flat and one-directional markets.
+- Reusable market-data normalization in `market_data.py`.
 - Rule-based BUY / SELL / NEUTRAL analysis.
 - Virtual position entry and manual close.
 - Stop-loss and take-profit checks against completed daily OHLC candles.
@@ -33,7 +34,7 @@ never commit a runtime database to the repository.
 
 ```bash
 python -m unittest discover -s tests -v
-python -m py_compile app.py paper_trading.py database.py tests/test_paper_trading.py tests/test_database.py
+python -m py_compile app.py paper_trading.py database.py indicators.py market_data.py tests/test_paper_trading.py tests/test_database.py tests/test_indicators.py tests/test_market_data.py
 ```
 
 ## Important limitations
