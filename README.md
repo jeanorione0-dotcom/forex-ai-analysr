@@ -10,8 +10,10 @@ A Streamlit Forex analysis dashboard with an experimental, broker-free paper-tra
 - Reusable market-data normalization in `market_data.py`.
 - Rule-based BUY / SELL / NEUTRAL analysis.
 - Virtual position entry and manual close.
+- Automatic position sizing from a USD reference capital and a per-trade risk percentage.
+- Aggregate open-risk limit, calculated in USD using current daily conversion prices for JPY, CHF and CAD quote currencies.
 - Stop-loss and take-profit checks against completed daily OHLC candles.
-- SQLite ledger and append-only paper-trading event history.
+- SQLite ledger, append-only paper-trading event history and persistent local risk settings.
 
 ## Run locally
 
@@ -22,7 +24,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The paper-trading database is created at `data/forex_ai.sqlite3` by default.
+The paper-trading database is created at `data/forex_ai.sqlite3` by default. The initial reference capital is USD 10,000, the default risk per trade is 1%, and the maximum aggregate open risk is 3%; these values can be changed in the app and are saved in SQLite.
 Set `FOREX_AI_DB_PATH` to a path on persistent storage when running in a
 hosted environment. Some application hosts use ephemeral filesystems, where a
 local SQLite file may be lost after a restart or redeployment.
@@ -47,10 +49,14 @@ python -m py_compile app.py paper_trading.py database.py indicators.py market_da
   assumes the stop-loss happened first. Stop gaps are filled at the candle open;
   favourable take-profit gaps are also filled at the opening price. This conservative assumption is used
   because daily OHLC candles do not reveal the intraday sequence.
-- P&L is reported in the quote currency of each pair. Values in different
-  currencies are not added into a single account total.
-- Spread, commission, swap, slippage, margin, conversion to account currency
-  and financing costs are not modelled yet.
+- P&L is reported in the quote currency of each pair. Realized and unrealized
+  P&L values in different currencies are not converted and combined into a
+  live USD equity curve.
+- USD conversion from daily Yahoo Finance closes is used only for position
+  sizing and aggregate stop-risk estimates. It is an estimate, not an execution
+  quote; missing or invalid conversion data blocks a new position.
+- Spread, commission, swap, slippage, margin requirements, leverage and
+  financing costs are not modelled.
 - The SQLite ledger is currently a single shared ledger for this installation.
   Do not expose this version as a multi-user service until authentication and
   per-user portfolio isolation have been implemented.
