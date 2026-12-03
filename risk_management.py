@@ -5,7 +5,8 @@ Conversion prices are expressed as units of quote currency per 1 USD
 """
 from __future__ import annotations
 
-from math import floor, isfinite, nextafter, inf
+from decimal import Decimal, ROUND_FLOOR
+from math import isfinite
 from typing import Any, Mapping
 
 
@@ -19,11 +20,10 @@ def _positive(value: float, field: str) -> float:
     return number
 
 
-def quote_currency_to_usd_rate(
+def _quote_conversion_price(
     pair: str,
     usd_conversion_prices: Mapping[str, float],
 ) -> float:
-    """Return USD value of one quote-currency unit for a BASE/QUOTE pair."""
     if not isinstance(pair, str) or pair.count("/") != 1:
         raise ValueError("pair must use BASE/QUOTE format")
     base, quote = (part.strip().upper() for part in pair.split("/"))
@@ -35,10 +35,15 @@ def quote_currency_to_usd_rate(
     conversion_pair = f"USD/{quote}"
     if conversion_pair not in usd_conversion_prices:
         raise ValueError(f"missing conversion price for {conversion_pair}")
-    usd_per_one_quote = 1.0 / _positive(
-        usd_conversion_prices[conversion_pair], conversion_pair
-    )
-    return usd_per_one_quote
+    return _positive(usd_conversion_prices[conversion_pair], conversion_pair)
+
+
+def quote_currency_to_usd_rate(
+    pair: str,
+    usd_conversion_prices: Mapping[str, float],
+) -> float:
+    """Return USD value of one quote-currency unit for a BASE/QUOTE pair."""
+    return 1.0 / _quote_conversion_price(pair, usd_conversion_prices)
 
 
 def position_risk_usd(
@@ -72,7 +77,8 @@ def calculate_position_size(
 ) -> dict[str, float]:
     """Size a position so the entry-to-stop loss does not exceed the budget.
 
-    Units are rounded down to the requested step, never rounded up.
+    Decimal arithmetic avoids losing whole units to binary floating-point
+    noise at exact unit boundaries. Units are always rounded down to step.
     """
     entry = _positive(entry_price, "entry_price")
     stop = _positive(stop_loss, "stop_loss")
@@ -81,22 +87,29 @@ def calculate_position_size(
     if entry == stop:
         raise ValueError("entry_price and stop_loss must be different")
 
-    conversion = quote_currency_to_usd_rate(pair, usd_conversion_prices)
-    risk_per_unit_usd = abs(entry - stop) * conversion
-    raw_units = budget / risk_per_unit_usd
-    # nextafter compensates for a one-ULP downward representation error (for
-    # example, 100 / 0.01 becoming 9999.999999999998) without rounding a
-    # genuinely smaller budget up to the next unit step.
-    units = floor(nextafter(raw_units / step, inf)) * step
-    if units < step:
+    conversion_price = _quote_conversion_price(pair, usd_conversion_prices)
+    entry_decimal = Decimal(str(entry))
+    stop_decimal = Decimal(str(stop))
+    budget_decimal = Decimal(str(budget))
+    step_decimal = Decimal(str(step))
+    conversion_decimal = Decimal(str(conversion_price))
+
+    risk_per_unit_usd = abs(entry_decimal - stop_decimal) / conversion_decimal
+    raw_units = budget_decimal / risk_per_unit_usd
+    whole_steps = (raw_units / step_decimal).to_integral_value(
+        rounding=ROUND_FLOOR
+    )
+    units_decimal = whole_steps * step_decimal
+    if units_decimal < step_decimal:
         raise ValueError("risk budget is too small for the minimum unit step")
 
-    actual_risk = units * risk_per_unit_usd
+    actual_risk = units_decimal * risk_per_unit_usd
+    quote_to_usd = Decimal("1") / conversion_decimal
     return {
-        "units": float(units),
+        "units": float(units_decimal),
         "risk_usd": float(actual_risk),
-        "risk_budget_usd": float(budget),
-        "quote_to_usd_rate": float(conversion),
+        "risk_budget_usd": float(budget_decimal),
+        "quote_to_usd_rate": float(quote_to_usd),
     }
 
 
