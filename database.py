@@ -1,11 +1,11 @@
 """SQLite persistence for the Forex AI Analyst paper-trading ledger.
 
-SQLite keeps the virtual trade ledger across Streamlit reruns and local app
-restarts. P&L is stored in each instrument's quote currency; this module does
-not add unlike currencies into a fake common-currency account balance.
+SQLite keeps virtual positions, the audit log and single-installation paper
+account settings across Streamlit reruns and local app restarts.
 """
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "forex_ai.sqlite3"
+DEFAULT_ACCOUNT_SETTINGS = {
+    "capital_usd": 10000.0,
+    "risk_per_trade_pct": 1.0,
+    "max_total_risk_pct": 3.0,
+}
 
 
 def _database_path(db_path: str | os.PathLike[str] | None = None) -> str:
@@ -117,6 +122,95 @@ def initialize_database(db_path: str | os.PathLike[str] | None = None) -> None:
             ON paper_trade_events(event_id DESC)
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS paper_account_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                capital_usd REAL NOT NULL CHECK (capital_usd > 0),
+                risk_per_trade_pct REAL NOT NULL
+                    CHECK (risk_per_trade_pct > 0 AND risk_per_trade_pct <= 100),
+                max_total_risk_pct REAL NOT NULL
+                    CHECK (max_total_risk_pct > 0 AND max_total_risk_pct <= 100)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO paper_account_settings (
+                id, capital_usd, risk_per_trade_pct, max_total_risk_pct
+            ) VALUES (1, ?, ?, ?)
+            """,
+            (
+                DEFAULT_ACCOUNT_SETTINGS["capital_usd"],
+                DEFAULT_ACCOUNT_SETTINGS["risk_per_trade_pct"],
+                DEFAULT_ACCOUNT_SETTINGS["max_total_risk_pct"],
+            ),
+        )
+
+
+def get_account_settings(
+    db_path: str | os.PathLike[str] | None = None,
+) -> dict[str, float]:
+    """Read the persistent risk-sizing settings for this local installation."""
+    with _connection(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT capital_usd, risk_per_trade_pct, max_total_risk_pct
+            FROM paper_account_settings WHERE id = 1
+            """
+        ).fetchone()
+    if row is None:
+        raise RuntimeError("paper account settings are missing; initialize the database")
+    return {
+        "capital_usd": float(row["capital_usd"]),
+        "risk_per_trade_pct": float(row["risk_per_trade_pct"]),
+        "max_total_risk_pct": float(row["max_total_risk_pct"]),
+    }
+
+
+def save_account_settings(
+    capital_usd: float,
+    risk_per_trade_pct: float,
+    max_total_risk_pct: float,
+    db_path: str | os.PathLike[str] | None = None,
+) -> None:
+    """Persist validated paper-account capital and risk limits."""
+    try:
+        capital = float(capital_usd)
+        per_trade = float(risk_per_trade_pct)
+        total = float(max_total_risk_pct)
+    except (TypeError, ValueError) as error:
+        raise ValueError("account settings must be numeric") from error
+
+    if not all(math.isfinite(value) for value in (capital, per_trade, total)):
+        raise ValueError("account settings must be finite numbers")
+    if capital <= 0:
+        raise ValueError("capital_usd must be greater than zero")
+    if not 0 < per_trade <= 100:
+        raise ValueError("risk_per_trade_pct must be between 0 and 100")
+    if not 0 < total <= 100:
+        raise ValueError("max_total_risk_pct must be between 0 and 100")
+    if total < per_trade:
+        raise ValueError("max_total_risk_pct cannot be lower than risk_per_trade_pct")
+
+    with _connection(db_path) as connection:
+        cursor = connection.execute(
+            """
+            UPDATE paper_account_settings
+            SET capital_usd = ?, risk_per_trade_pct = ?, max_total_risk_pct = ?
+            WHERE id = 1
+            """,
+            (capital, per_trade, total),
+        )
+        if cursor.rowcount == 0:
+            connection.execute(
+                """
+                INSERT INTO paper_account_settings (
+                    id, capital_usd, risk_per_trade_pct, max_total_risk_pct
+                ) VALUES (1, ?, ?, ?)
+                """,
+                (capital, per_trade, total),
+            )
 
 
 def save_position(
