@@ -94,8 +94,10 @@ def calculate_position_size(
     step_decimal = Decimal(str(step))
     conversion_decimal = Decimal(str(conversion_price))
 
-    risk_per_unit_usd = abs(entry_decimal - stop_decimal) / conversion_decimal
-    raw_units = budget_decimal / risk_per_unit_usd
+    distance_decimal = abs(entry_decimal - stop_decimal)
+    # Multiply by the USD/QUOTE price before dividing: this avoids an
+    # intermediate repeating decimal for pairs such as USD/JPY.
+    raw_units = budget_decimal * conversion_decimal / distance_decimal
     whole_steps = (raw_units / step_decimal).to_integral_value(
         rounding=ROUND_FLOOR
     )
@@ -103,7 +105,7 @@ def calculate_position_size(
     if units_decimal < step_decimal:
         raise ValueError("risk budget is too small for the minimum unit step")
 
-    actual_risk = units_decimal * risk_per_unit_usd
+    actual_risk = units_decimal * distance_decimal / conversion_decimal
     quote_to_usd = Decimal("1") / conversion_decimal
     return {
         "units": float(units_decimal),
