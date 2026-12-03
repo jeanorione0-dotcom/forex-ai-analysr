@@ -5,7 +5,7 @@ Conversion prices are expressed as units of quote currency per 1 USD
 """
 from __future__ import annotations
 
-from math import floor, isfinite
+from math import floor, isfinite, nextafter, inf
 from typing import Any, Mapping
 
 
@@ -84,7 +84,7 @@ def calculate_position_size(
     conversion = quote_currency_to_usd_rate(pair, usd_conversion_prices)
     risk_per_unit_usd = abs(entry - stop) * conversion
     raw_units = budget / risk_per_unit_usd
-    units = floor(raw_units / step) * step
+    # nextafter compensates for a one-ULP downward representation error (for\n    # example, 100 / 0.01 becoming 9999.999999999998) without rounding a\n    # genuinely smaller budget up to the next unit step.\n    units = floor(nextafter(raw_units / step, inf)) * step
     if units < step:
         raise ValueError("risk budget is too small for the minimum unit step")
 
