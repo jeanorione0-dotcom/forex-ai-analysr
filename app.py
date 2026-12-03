@@ -355,6 +355,13 @@ from database import (
     get_trade_events,
     update_closed_position,
     update_position_checkpoint,
+    get_account_settings,
+    save_account_settings,
+)
+from risk_management import (
+    calculate_position_size,
+    total_open_risk_usd,
+    risk_limit_usd,
 )
 
 st.divider()
@@ -362,9 +369,10 @@ st.header("🧪 Paper Trading — conto virtuale")
 st.caption(
     "Solo simulazione: nessun broker e nessun ordine reale. I controlli "
     "sugli Stop/Target usano candele giornaliere Yahoo Finance e richiedono "
-    "l'aggiornamento manuale. Spread, commissioni, swap e slippage non sono "
-    "ancora inclusi. Il P&L resta nella valuta quotata della coppia. "
-    "Registro condiviso per questa installazione: non esporre a più utenti "
+    "l'aggiornamento manuale. Spread, commissioni, swap, slippage e margine "
+    "non sono ancora inclusi. Il P&L resta nella valuta quotata della coppia; "
+    "la conversione USD viene usata solo per stimare il rischio. "
+    "Registro e impostazioni condivisi per questa installazione: non esporre a più utenti "
     "finché non implementiamo account e separazione dei portafogli."
 )
 
@@ -385,19 +393,74 @@ if paper_db_ready:
         key="paper_pair"
     )
 
+    # Risk settings are persisted in SQLite for this local installation.
+    stored_settings = get_account_settings()
+    cfg1, cfg2, cfg3 = st.columns(3)
+    with cfg1:
+        paper_capital_usd = st.number_input(
+            "Capitale di riferimento (USD)",
+            min_value=100.0,
+            value=float(stored_settings["capital_usd"]),
+            step=500.0,
+            key="paper_capital_usd",
+        )
+    with cfg2:
+        paper_risk_pct = st.number_input(
+            "Rischio per operazione (%)",
+            min_value=0.1,
+            max_value=5.0,
+            value=float(stored_settings["risk_per_trade_pct"]),
+            step=0.1,
+            key="paper_risk_per_trade_pct",
+        )
+    with cfg3:
+        paper_max_total_risk_pct = st.number_input(
+            "Rischio massimo aperto (%)",
+            min_value=0.1,
+            max_value=10.0,
+            value=float(stored_settings["max_total_risk_pct"]),
+            step=0.1,
+            key="paper_max_total_risk_pct",
+        )
+
+    risk_settings_valid = paper_max_total_risk_pct >= paper_risk_pct
+    if not risk_settings_valid:
+        st.error(
+            "Il rischio massimo complessivo deve essere almeno pari al rischio "
+            "della singola operazione."
+        )
+    else:
+        if (
+            float(paper_capital_usd) != stored_settings["capital_usd"]
+            or float(paper_risk_pct) != stored_settings["risk_per_trade_pct"]
+            or float(paper_max_total_risk_pct) != stored_settings["max_total_risk_pct"]
+        ):
+            save_account_settings(
+                paper_capital_usd,
+                paper_risk_pct,
+                paper_max_total_risk_pct,
+            )
+
+    st.caption(
+        f"Dimensionamento automatico: {paper_risk_pct:.2f}% per operazione, "
+        f"massimo {paper_max_total_risk_pct:.2f}% di rischio aperto "
+        f"(base di calcolo ${paper_capital_usd:,.2f})."
+    )
+
     paper_left, paper_right = st.columns(2)
 
     with paper_left:
         st.subheader("Apri posizione virtuale")
         with st.form("paper_open_form"):
             paper_side = st.selectbox("Direzione", ["BUY", "SELL"])
-            paper_units = st.number_input(
-                "Unità della valuta base",
-                min_value=1.0,
-                value=1000.0,
-                step=1000.0
+            st.caption(
+                "Le unità vengono calcolate automaticamente dal capitale, "
+                "dal rischio percentuale e dalla distanza dello Stop Loss."
             )
-            submit_open = st.form_submit_button("Apri posizione virtuale")
+            submit_open = st.form_submit_button(
+                "Apri posizione virtuale",
+                disabled=not risk_settings_valid,
+            )
 
         if submit_open:
             try:
@@ -425,23 +488,82 @@ if paper_db_ready:
                                 sl = market_price + distance
                                 tp = market_price - distance * reward_ratio
 
-                            entry_bar_time = pd.Timestamp(enriched.index[-1]).isoformat()
-                            position = open_position(
-                                [],
+                            # Build current USD conversion prices for all open
+                            # positions plus the new position. Rates are daily
+                            # Yahoo Finance closes, used for sizing only.
+                            open_positions = get_positions("OPEN")
+                            relevant_positions = open_positions + [{"pair": paper_pair}]
+                            conversion_pairs = sorted({
+                                f"USD/{item['pair'].split('/')[1]}"
+                                for item in relevant_positions
+                                if item["pair"].split("/")[1] != "USD"
+                            })
+                            conversion_prices = {}
+                            for conversion_pair in conversion_pairs:
+                                if conversion_pair == paper_pair:
+                                    conversion_prices[conversion_pair] = market_price
+                                    continue
+                                if conversion_pair not in PAIRS:
+                                    raise ValueError(
+                                        f"Conversione USD non supportata: {conversion_pair}"
+                                    )
+                                conversion_frame = _completed_daily_bars(
+                                    get_data(PAIRS[conversion_pair], "1mo")
+                                )
+                                if conversion_frame.empty:
+                                    raise ValueError(
+                                        f"Prezzo di conversione non disponibile: {conversion_pair}"
+                                    )
+                                conversion_prices[conversion_pair] = float(
+                                    conversion_frame["Close"].dropna().iloc[-1]
+                                )
+
+                            existing_risk_usd = total_open_risk_usd(
+                                open_positions, conversion_prices
+                            )
+                            risk_budget_usd = (
+                                float(paper_capital_usd) * float(paper_risk_pct) / 100.0
+                            )
+                            sizing = calculate_position_size(
                                 paper_pair,
-                                paper_side,
-                                paper_units,
                                 market_price,
                                 sl,
-                                tp,
-                                last_checked_at=entry_bar_time,
+                                risk_budget_usd,
+                                conversion_prices,
                             )
-                            save_position(position)
-                            st.success(
-                                f"Posizione virtuale salvata: {paper_side} "
-                                f"{paper_pair} a {market_price:.5f}. "
-                                f"ID: {position['id'][:8]}"
+                            aggregate_limit_usd = risk_limit_usd(
+                                paper_capital_usd, paper_max_total_risk_pct
                             )
+                            projected_risk_usd = existing_risk_usd + sizing["risk_usd"]
+
+                            if projected_risk_usd > aggregate_limit_usd + 1e-8:
+                                st.error(
+                                    "Posizione non aperta: il rischio totale stimato "
+                                    f"salirebbe a ${projected_risk_usd:,.2f}, oltre il "
+                                    f"limite di ${aggregate_limit_usd:,.2f}. "
+                                    f"Rischio già aperto: ${existing_risk_usd:,.2f}."
+                                )
+                            else:
+                                entry_bar_time = pd.Timestamp(enriched.index[-1]).isoformat()
+                                position = open_position(
+                                    [],
+                                    paper_pair,
+                                    paper_side,
+                                    sizing["units"],
+                                    market_price,
+                                    sl,
+                                    tp,
+                                    last_checked_at=entry_bar_time,
+                                )
+                                save_position(position)
+                                st.success(
+                                    f"Posizione virtuale salvata: {paper_side} "
+                                    f"{paper_pair}, {sizing['units']:,.0f} unità "
+                                    f"a {market_price:.5f}. Rischio stimato: "
+                                    f"${sizing['risk_usd']:,.2f}. "
+                                    f"Rischio totale previsto: ${projected_risk_usd:,.2f}. "
+                                    f"ID: {position['id'][:8]}"
+                                )
             except Exception as error:
                 st.error(f"Impossibile aprire la posizione simulata: {error}")
 
