@@ -10,7 +10,7 @@ A Streamlit Forex analysis dashboard with an experimental, broker-free paper-tra
 - Reusable market-data normalization in `market_data.py`.
 - Rule-based BUY / SELL / NEUTRAL analysis.
 - Virtual position entry and manual close.
-- Automatic position sizing from a USD reference capital and a per-trade risk percentage.
+- Automatic position sizing from a USD reference capital and a per-trade risk percentage; quantities are rounded down to whole base-currency units.
 - Aggregate open-risk limit, calculated in USD using current daily conversion prices for JPY, CHF and CAD quote currencies.
 - Stop-loss and take-profit checks against completed daily OHLC candles.
 - SQLite ledger, append-only paper-trading event history and persistent local risk settings.
