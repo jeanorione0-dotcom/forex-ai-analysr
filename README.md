@@ -36,7 +36,7 @@ never commit a runtime database to the repository.
 
 ```bash
 python -m unittest discover -s tests -v
-python -m py_compile app.py paper_trading.py database.py indicators.py market_data.py tests/test_paper_trading.py tests/test_database.py tests/test_indicators.py tests/test_market_data.py
+python -m py_compile app.py paper_trading.py database.py indicators.py market_data.py risk_management.py tests/test_paper_trading.py tests/test_database.py tests/test_indicators.py tests/test_market_data.py tests/test_risk_management.py
 ```
 
 ## Important limitations
