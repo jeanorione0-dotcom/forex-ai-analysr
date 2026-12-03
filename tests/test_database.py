@@ -4,9 +4,11 @@ import tempfile
 import unittest
 
 from database import (
+    get_account_settings,
     get_positions,
     get_trade_events,
     initialize_database,
+    save_account_settings,
     save_position,
     update_closed_position,
     update_position_checkpoint,
@@ -171,6 +173,25 @@ class PaperTradingDatabaseTests(unittest.TestCase):
             [event["event_type"] for event in events],
             ["CLOSED", "OPENED"],
         )
+
+
+    def test_account_settings_defaults_and_persist(self):
+        defaults = get_account_settings(self.db_path)
+        self.assertEqual(defaults["capital_usd"], 10000.0)
+        self.assertEqual(defaults["risk_per_trade_pct"], 1.0)
+        self.assertEqual(defaults["max_total_risk_pct"], 3.0)
+
+        save_account_settings(25000, 0.75, 2.5, self.db_path)
+        saved = get_account_settings(self.db_path)
+        self.assertEqual(saved["capital_usd"], 25000.0)
+        self.assertEqual(saved["risk_per_trade_pct"], 0.75)
+        self.assertEqual(saved["max_total_risk_pct"], 2.5)
+
+    def test_invalid_account_risk_settings_are_rejected(self):
+        with self.assertRaises(ValueError):
+            save_account_settings(10000, 2.0, 1.0, self.db_path)
+        with self.assertRaises(ValueError):
+            save_account_settings(10000, float("nan"), 3.0, self.db_path)
 
 
 if __name__ == "__main__":
