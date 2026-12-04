@@ -4,6 +4,8 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
+from indicators import calculate_indicators
+from market_data import completed_daily_bars, normalize_ohlc
 
 st.set_page_config(
     page_title="Forex AI Analyst",
@@ -37,61 +39,12 @@ def get_data(symbol, period):
     if data.empty:
         return pd.DataFrame()
 
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
+    return normalize_ohlc(data)
 
-    return data.dropna()
 
-def calculate_indicators(data):
-    df = data.copy()
-
-    close = df["Close"]
-    high = df["High"]
-    low = df["Low"]
-
-    df["EMA20"] = close.ewm(span=20, adjust=False).mean()
-    df["EMA50"] = close.ewm(span=50, adjust=False).mean()
-    df["EMA200"] = close.ewm(span=200, adjust=False).mean()
-
-    delta = close.diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(
-        alpha=1/14, min_periods=14, adjust=False
-    ).mean()
-
-    avg_loss = loss.ewm(
-        alpha=1/14, min_periods=14, adjust=False
-    ).mean()
-
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    df["RSI"] = 100 - (100 / (1 + rs))
-
-    ema12 = close.ewm(span=12, adjust=False).mean()
-    ema26 = close.ewm(span=26, adjust=False).mean()
-
-    df["MACD"] = ema12 - ema26
-    df["Signal"] = df["MACD"].ewm(
-        span=9, adjust=False
-    ).mean()
-
-    previous_close = close.shift(1)
-
-    true_range = pd.concat(
-        [
-            high - low,
-            (high - previous_close).abs(),
-            (low - previous_close).abs()
-        ],
-        axis=1
-    ).max(axis=1)
-
-    df["ATR"] = true_range.ewm(
-        alpha=1/14, adjust=False
-    ).mean()
-
-    return df
+def _completed_daily_bars(frame):
+    """Exclude the still-forming daily candle, shared by analysis and paper trading."""
+    return completed_daily_bars(frame)
 
 def market_analysis(df):
     last = df.iloc[-1]
@@ -155,19 +108,33 @@ if st.sidebar.button("🔄 Refresh data"):
     st.cache_data.clear()
 
 # MAIN ANALYSIS
-if st.button("🚀 ANALYZE MARKET", type="primary"):
+analyze_clicked = st.button("🚀 ANALYZE MARKET", type="primary")
+if analyze_clicked:
+    st.session_state["analysis_selection"] = (pair, period)
+
+analysis_selection = st.session_state.get("analysis_selection")
+if analysis_selection == (pair, period):
 
     with st.spinner("Analyzing Forex market..."):
 
         try:
-            raw = get_data(PAIRS[pair], period)
+            raw = _completed_daily_bars(get_data(PAIRS[pair], period))
 
-            if raw.empty or len(raw) < 30:
-                st.error("Insufficient market data.")
+            if raw.empty or len(raw) < 16:
+                st.error(
+                    "Dati insufficienti: servono almeno 16 candele giornaliere "
+                    "completate per calcolare e confrontare gli indicatori."
+                )
                 st.stop()
 
             df = calculate_indicators(raw)
-            df = df.dropna()
+            df = df.dropna(
+                subset=[
+                    "Open", "High", "Low", "Close",
+                    "EMA20", "EMA50",
+                    "RSI", "MACD", "Signal", "ATR",
+                ]
+            )
 
             if len(df) < 2:
                 st.error("Not enough data for analysis.")
@@ -275,6 +242,14 @@ if st.button("🚀 ANALYZE MARKET", type="primary"):
                 name="Price"
             ))
 
+            if df["EMA200"].notna().any():
+                st.caption("La EMA 200 viene mostrata quando sono disponibili almeno 200 candele giornaliere.")
+            else:
+                st.caption(
+                    "La EMA 200 non è ancora disponibile per il periodo selezionato: "
+                    "servono almeno 200 candele giornaliere completate."
+                )
+
             for column, name in [
                 ("EMA20", "EMA 20"),
                 ("EMA50", "EMA 50"),
@@ -370,9 +345,406 @@ if st.button("🚀 ANALYZE MARKET", type="primary"):
 else:
     st.info(
         "Select a Forex pair and click ANALYZE MARKET "
-        "to start your analysis."
+        "to start or refresh your analysis."
+    )
+    if analysis_selection is not None:
+        st.caption(
+            "Le impostazioni della coppia o del periodo sono cambiate: "
+            "avvia una nuova analisi per aggiornare i risultati."
+        )
+    else:
+        st.write(
+            "Your professional Forex analysis dashboard is ready."
+        )
+
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# PAPER TRADING (virtual only; SQLite persistence; no broker connection)
+# ---------------------------------------------------------------------------
+from paper_trading import open_position, close_position, process_bar, unrealized_pnl
+from database import (
+    initialize_database,
+    save_position,
+    get_positions,
+    get_trade_events,
+    update_closed_position,
+    update_position_checkpoint,
+    get_account_settings,
+    save_account_settings,
+)
+from risk_management import (
+    calculate_position_size,
+    total_open_risk_usd,
+    risk_limit_usd,
+)
+
+st.divider()
+st.header("🧪 Paper Trading — conto virtuale")
+st.caption(
+    "Solo simulazione: nessun broker e nessun ordine reale. I controlli "
+    "sugli Stop/Target usano candele giornaliere Yahoo Finance e richiedono "
+    "l'aggiornamento manuale. Spread, commissioni, swap, slippage e margine "
+    "non sono ancora inclusi. Il P&L resta nella valuta quotata della coppia; "
+    "la conversione USD viene usata solo per stimare il rischio. "
+    "Registro e impostazioni condivisi per questa installazione: non esporre a più utenti "
+    "finché non implementiamo account e separazione dei portafogli."
+)
+
+try:
+    initialize_database()
+    paper_db_ready = True
+except Exception as db_error:
+    paper_db_ready = False
+    st.error(
+        "Database Paper Trading non disponibile. Le posizioni non verranno "
+        f"aperte finché il database non sarà accessibile. Dettaglio: {db_error}"
     )
 
-    st.write(
-        "Your professional Forex analysis dashboard is ready."
+if paper_db_ready:
+    paper_pair = st.selectbox(
+        "Coppia per la simulazione",
+        list(PAIRS.keys()),
+        key="paper_pair"
     )
+
+    # Risk settings are persisted in SQLite for this local installation.
+    stored_settings = get_account_settings()
+    cfg1, cfg2, cfg3 = st.columns(3)
+    with cfg1:
+        paper_capital_usd = st.number_input(
+            "Capitale di riferimento (USD)",
+            min_value=100.0,
+            value=float(stored_settings["capital_usd"]),
+            step=500.0,
+            key="paper_capital_usd",
+        )
+    with cfg2:
+        paper_risk_pct = st.number_input(
+            "Rischio per operazione (%)",
+            min_value=0.1,
+            max_value=5.0,
+            value=float(stored_settings["risk_per_trade_pct"]),
+            step=0.1,
+            key="paper_risk_per_trade_pct",
+        )
+    with cfg3:
+        paper_max_total_risk_pct = st.number_input(
+            "Rischio massimo aperto (%)",
+            min_value=0.1,
+            max_value=10.0,
+            value=float(stored_settings["max_total_risk_pct"]),
+            step=0.1,
+            key="paper_max_total_risk_pct",
+        )
+
+    risk_settings_valid = paper_max_total_risk_pct >= paper_risk_pct
+    if not risk_settings_valid:
+        st.error(
+            "Il rischio massimo complessivo deve essere almeno pari al rischio "
+            "della singola operazione."
+        )
+    else:
+        if (
+            float(paper_capital_usd) != stored_settings["capital_usd"]
+            or float(paper_risk_pct) != stored_settings["risk_per_trade_pct"]
+            or float(paper_max_total_risk_pct) != stored_settings["max_total_risk_pct"]
+        ):
+            save_account_settings(
+                paper_capital_usd,
+                paper_risk_pct,
+                paper_max_total_risk_pct,
+            )
+
+    st.caption(
+        f"Dimensionamento automatico: {paper_risk_pct:.2f}% per operazione, "
+        f"massimo {paper_max_total_risk_pct:.2f}% di rischio aperto "
+        f"(base di calcolo ${paper_capital_usd:,.2f})."
+    )
+
+    paper_left, paper_right = st.columns(2)
+
+    with paper_left:
+        st.subheader("Apri posizione virtuale")
+        with st.form("paper_open_form"):
+            paper_side = st.selectbox("Direzione", ["BUY", "SELL"])
+            st.caption(
+                "Le unità vengono calcolate automaticamente dal capitale, "
+                "dal rischio percentuale e dalla distanza dello Stop Loss."
+            )
+            submit_open = st.form_submit_button(
+                "Apri posizione virtuale",
+                disabled=not risk_settings_valid,
+            )
+
+        if submit_open:
+            try:
+                latest = _completed_daily_bars(get_data(PAIRS[paper_pair], "1y"))
+                if latest.empty:
+                    st.error("Non sono disponibili dati per questa coppia.")
+                else:
+                    enriched = calculate_indicators(latest).dropna(subset=["Open", "High", "Low", "Close", "ATR"])
+                    if enriched.empty:
+                        st.error("Dati insufficienti per calcolare ATR.")
+                    else:
+                        market_row = enriched.iloc[-1]
+                        market_price = float(market_row["Close"])
+                        market_atr = float(market_row["ATR"])
+                        if not np.isfinite(market_price) or market_price <= 0:
+                            st.error("Prezzo di ingresso non valido.")
+                        elif not np.isfinite(market_atr) or market_atr <= 0:
+                            st.error("ATR non valido: posizione non aperta.")
+                        else:
+                            distance = market_atr * risk_multiplier
+                            if paper_side == "BUY":
+                                sl = market_price - distance
+                                tp = market_price + distance * reward_ratio
+                            else:
+                                sl = market_price + distance
+                                tp = market_price - distance * reward_ratio
+
+                            # Build current USD conversion prices for all open
+                            # positions plus the new position. Rates are daily
+                            # Yahoo Finance closes, used for sizing only.
+                            open_positions = get_positions("OPEN")
+                            relevant_positions = open_positions + [{"pair": paper_pair}]
+                            conversion_pairs = sorted({
+                                f"USD/{item['pair'].split('/')[1]}"
+                                for item in relevant_positions
+                                if item["pair"].split("/")[1] != "USD"
+                            })
+                            conversion_prices = {}
+                            for conversion_pair in conversion_pairs:
+                                if conversion_pair == paper_pair:
+                                    conversion_prices[conversion_pair] = market_price
+                                    continue
+                                if conversion_pair not in PAIRS:
+                                    raise ValueError(
+                                        f"Conversione USD non supportata: {conversion_pair}"
+                                    )
+                                conversion_frame = _completed_daily_bars(
+                                    get_data(PAIRS[conversion_pair], "1mo")
+                                )
+                                if conversion_frame.empty:
+                                    raise ValueError(
+                                        f"Prezzo di conversione non disponibile: {conversion_pair}"
+                                    )
+                                conversion_prices[conversion_pair] = float(
+                                    conversion_frame["Close"].dropna().iloc[-1]
+                                )
+
+                            existing_risk_usd = total_open_risk_usd(
+                                open_positions, conversion_prices
+                            )
+                            risk_budget_usd = (
+                                float(paper_capital_usd) * float(paper_risk_pct) / 100.0
+                            )
+                            sizing = calculate_position_size(
+                                paper_pair,
+                                market_price,
+                                sl,
+                                risk_budget_usd,
+                                conversion_prices,
+                            )
+                            aggregate_limit_usd = risk_limit_usd(
+                                paper_capital_usd, paper_max_total_risk_pct
+                            )
+                            projected_risk_usd = existing_risk_usd + sizing["risk_usd"]
+
+                            if projected_risk_usd > aggregate_limit_usd + 1e-8:
+                                st.error(
+                                    "Posizione non aperta: il rischio totale stimato "
+                                    f"salirebbe a ${projected_risk_usd:,.2f}, oltre il "
+                                    f"limite di ${aggregate_limit_usd:,.2f}. "
+                                    f"Rischio già aperto: ${existing_risk_usd:,.2f}."
+                                )
+                            else:
+                                entry_bar_time = pd.Timestamp(enriched.index[-1]).isoformat()
+                                position = open_position(
+                                    [],
+                                    paper_pair,
+                                    paper_side,
+                                    sizing["units"],
+                                    market_price,
+                                    sl,
+                                    tp,
+                                    last_checked_at=entry_bar_time,
+                                )
+                                save_position(position)
+                                st.success(
+                                    f"Posizione virtuale salvata: {paper_side} "
+                                    f"{paper_pair}, {sizing['units']:,.0f} unità "
+                                    f"a {market_price:.5f}. Rischio stimato: "
+                                    f"${sizing['risk_usd']:,.2f}. "
+                                    f"Rischio totale previsto: ${projected_risk_usd:,.2f}. "
+                                    f"ID: {position['id'][:8]}"
+                                )
+            except Exception as error:
+                st.error(f"Impossibile aprire la posizione simulata: {error}")
+
+    with paper_right:
+        st.subheader("Aggiorna e gestisci")
+        if st.button(
+            "Aggiorna prezzi e controlla Stop/Target",
+            key="paper_refresh"
+        ):
+            try:
+                active = get_positions("OPEN")
+                if not active:
+                    st.info("Non ci sono posizioni aperte.")
+                else:
+                    results = []
+                    for active_pair in sorted({p["pair"] for p in active}):
+                        market_data = _completed_daily_bars(get_data(PAIRS[active_pair], "5y"))
+                        if market_data.empty:
+                            results.append(
+                                f"{active_pair}: dati non disponibili, posizioni invariate"
+                            )
+                            continue
+
+                        pair_positions = [
+                            p for p in active if p["pair"] == active_pair
+                        ]
+                        for position in pair_positions:
+                            checkpoint_value = position.get("last_checked_at")
+                            checkpoint = (
+                                pd.Timestamp(checkpoint_value)
+                                if checkpoint_value else None
+                            )
+                            if checkpoint is not None:
+                                if checkpoint.tzinfo is None:
+                                    checkpoint = checkpoint.tz_localize("UTC")
+                                else:
+                                    checkpoint = checkpoint.tz_convert("UTC")
+
+                            checked = 0
+                            for bar_time, bar in market_data.sort_index().iterrows():
+                                candle_time = pd.Timestamp(bar_time)
+                                if candle_time.tzinfo is None:
+                                    candle_time = candle_time.tz_localize("UTC")
+                                else:
+                                    candle_time = candle_time.tz_convert("UTC")
+                                if checkpoint is not None and candle_time <= checkpoint:
+                                    continue
+
+                                process_bar(
+                                    [position],
+                                    active_pair,
+                                    float(bar["Open"]),
+                                    float(bar["High"]),
+                                    float(bar["Low"]),
+                                    float(bar["Close"]),
+                                )
+                                position["last_checked_at"] = candle_time.isoformat()
+                                checked += 1
+
+                                if position["status"] == "CLOSED":
+                                    update_closed_position(position)
+                                    break
+                                update_position_checkpoint(
+                                    position["id"], position["last_checked_at"]
+                                )
+                                checkpoint = candle_time
+
+                            results.append(
+                                f"{active_pair} {position['id'][:8]}: "
+                                f"{checked} candele controllate, stato {position['status']}"
+                            )
+                    for result in results:
+                        st.write(result)
+                    st.success("Controllo delle candele completato.")
+            except Exception as error:
+                st.error(f"Errore durante l'aggiornamento: {error}")
+
+        open_positions_for_close = get_positions("OPEN")
+        if open_positions_for_close:
+            selected_id = st.selectbox(
+                "Posizione da chiudere manualmente",
+                [p["id"] for p in open_positions_for_close],
+                format_func=lambda value: next(
+                    f"{p['pair']} {p['side']} — {p['id'][:8]}"
+                    for p in open_positions_for_close if p["id"] == value
+                ),
+            )
+            if st.button("Chiudi posizione selezionata", key="paper_close"):
+                try:
+                    selected = next(
+                        p for p in open_positions_for_close if p["id"] == selected_id
+                    )
+                    latest = _completed_daily_bars(get_data(PAIRS[selected["pair"]], "1mo"))
+                    if latest.empty:
+                        st.error(
+                            "Prezzo giornaliero non disponibile: posizione lasciata aperta."
+                        )
+                    else:
+                        current = float(latest["Close"].dropna().iloc[-1])
+                        closed = dict(selected)
+                        close_position(
+                            [closed], selected_id, current, "MANUAL"
+                        )
+                        update_closed_position(closed)
+                        st.success(
+                            f"Posizione chiusa virtualmente all'ultimo close "
+                            f"giornaliero disponibile: {current:.5f}."
+                        )
+                except Exception as error:
+                    st.error(f"Impossibile chiudere la posizione: {error}")
+        else:
+            st.info("Nessuna posizione virtuale aperta.")
+
+    st.subheader("Registro persistente delle posizioni")
+    all_positions = get_positions()
+    if all_positions:
+        view_rows = []
+        current_prices = {}
+        for active_pair in sorted({
+            p["pair"] for p in all_positions if p["status"] == "OPEN"
+        }):
+            quote = get_data(PAIRS[active_pair], "1mo")
+            if not quote.empty:
+                current_prices[active_pair] = float(
+                    quote["Close"].dropna().iloc[-1]
+                )
+
+        for position in all_positions:
+            row = dict(position)
+            if position["status"] == "OPEN":
+                current_price = current_prices.get(position["pair"])
+                row["current_price"] = (
+                    current_price if current_price is not None else np.nan
+                )
+                row["unrealized_pnl"] = (
+                    unrealized_pnl(position, current_price)
+                    if current_price is not None else np.nan
+                )
+            else:
+                row["current_price"] = position["exit_price"]
+                row["unrealized_pnl"] = 0.0
+            view_rows.append(row)
+
+        ledger = pd.DataFrame(view_rows)
+        st.dataframe(
+            ledger[
+                ["pair", "side", "units", "entry_price", "current_price",
+                 "stop_loss", "take_profit", "status", "unrealized_pnl",
+                 "realized_pnl", "pnl_currency", "close_reason"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("Il registro è vuoto. Apri una posizione virtuale per iniziare.")
+
+    st.subheader("Storico eventi")
+    events = get_trade_events(limit=100)
+    if events:
+        st.dataframe(
+            pd.DataFrame(events),
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("Nessun evento registrato.")
