@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from market_data import normalize_ohlc
+from market_data import completed_daily_bars, normalize_ohlc
 
 
 class MarketDataNormalizationTests(unittest.TestCase):
@@ -54,6 +54,33 @@ class MarketDataNormalizationTests(unittest.TestCase):
     def test_empty_frame_is_allowed(self):
         frame = pd.DataFrame(columns=["Open", "High", "Low", "Close"])
         self.assertTrue(normalize_ohlc(frame).empty)
+
+
+    def test_completed_daily_bars_excludes_current_and_future_dates(self):
+        frame = pd.DataFrame(
+            {"Close": [1.10, 1.11, 1.12]},
+            index=pd.to_datetime([
+                "2026-12-03T00:00:00Z",
+                "2026-12-04T00:00:00Z",
+                "2026-12-05T00:00:00Z",
+            ]),
+        )
+        result = completed_daily_bars(frame, now="2026-12-04T12:00:00Z")
+        self.assertEqual(result["Close"].tolist(), [1.10])
+        self.assertEqual(len(result), 1)
+
+    def test_completed_daily_bars_interprets_naive_now_as_utc(self):
+        frame = pd.DataFrame(
+            {"Close": [1.10, 1.11]},
+            index=pd.to_datetime(["2026-12-03", "2026-12-04"]),
+        )
+        result = completed_daily_bars(frame, now=pd.Timestamp("2026-12-04 08:00:00"))
+        self.assertEqual(result["Close"].tolist(), [1.10])
+
+    def test_completed_daily_bars_rejects_invalid_timestamps(self):
+        frame = pd.DataFrame({"Close": [1.10]}, index=["not-a-date"])
+        with self.assertRaises(ValueError):
+            completed_daily_bars(frame, now="2026-12-04T12:00:00Z")
 
 
 if __name__ == "__main__":
