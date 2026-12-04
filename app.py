@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from indicators import calculate_indicators
-from market_data import normalize_ohlc
+from market_data import completed_daily_bars, normalize_ohlc
 
 st.set_page_config(
     page_title="Forex AI Analyst",
@@ -40,6 +40,11 @@ def get_data(symbol, period):
         return pd.DataFrame()
 
     return normalize_ohlc(data)
+
+
+def _completed_daily_bars(frame):
+    """Exclude the still-forming daily candle, shared by analysis and paper trading."""
+    return completed_daily_bars(frame)
 
 def market_analysis(df):
     last = df.iloc[-1]
@@ -103,12 +108,17 @@ if st.sidebar.button("🔄 Refresh data"):
     st.cache_data.clear()
 
 # MAIN ANALYSIS
-if st.button("🚀 ANALYZE MARKET", type="primary"):
+analyze_clicked = st.button("🚀 ANALYZE MARKET", type="primary")
+if analyze_clicked:
+    st.session_state["analysis_selection"] = (pair, period)
+
+analysis_selection = st.session_state.get("analysis_selection")
+if analysis_selection == (pair, period):
 
     with st.spinner("Analyzing Forex market..."):
 
         try:
-            raw = get_data(PAIRS[pair], period)
+            raw = _completed_daily_bars(get_data(PAIRS[pair], period))
 
             if raw.empty or len(raw) < 30:
                 st.error("Insufficient market data.")
@@ -324,23 +334,20 @@ if st.button("🚀 ANALYZE MARKET", type="primary"):
 else:
     st.info(
         "Select a Forex pair and click ANALYZE MARKET "
-        "to start your analysis."
+        "to start or refresh your analysis."
     )
+    if analysis_selection is not None:
+        st.caption(
+            "Le impostazioni della coppia o del periodo sono cambiate: "
+            "avvia una nuova analisi per aggiornare i risultati."
+        )
+    else:
+        st.write(
+            "Your professional Forex analysis dashboard is ready."
+        )
 
-    st.write(
-        "Your professional Forex analysis dashboard is ready."
-    )
 
 
-
-def _completed_daily_bars(frame):
-    """Exclude the current UTC day's still-forming daily candle."""
-    if frame.empty:
-        return frame
-    utc_index = pd.to_datetime(frame.index, utc=True)
-    today_utc = pd.Timestamp.now(tz="UTC").date()
-    completed_mask = [timestamp.date() < today_utc for timestamp in utc_index]
-    return frame.loc[completed_mask]
 
 
 
