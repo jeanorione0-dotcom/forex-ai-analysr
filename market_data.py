@@ -47,3 +47,35 @@ def normalize_ohlc(data: pd.DataFrame) -> pd.DataFrame:
 
     frame = frame.dropna(subset=list(REQUIRED_OHLC_COLUMNS))
     return frame
+
+
+def completed_daily_bars(
+    data: pd.DataFrame,
+    now: object | None = None,
+) -> pd.DataFrame:
+    """Return only daily bars whose UTC calendar date has fully elapsed.
+
+    Yahoo Finance can include the current, still-forming daily candle. Keeping
+    only prior UTC dates makes technical analysis consistent with the paper
+    trader, which evaluates completed OHLC bars only. Naive timestamps are
+    interpreted as UTC.
+    """
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("daily market data must be a pandas DataFrame")
+    if data.empty:
+        return data.copy()
+
+    timestamps = pd.to_datetime(data.index, utc=True, errors="coerce")
+    if timestamps.isna().any():
+        raise ValueError("market-data index contains invalid timestamps")
+
+    reference_time = (
+        pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    )
+    if reference_time.tzinfo is None:
+        reference_time = reference_time.tz_localize("UTC")
+    else:
+        reference_time = reference_time.tz_convert("UTC")
+
+    completed_mask = timestamps.date < reference_time.date()
+    return data.loc[completed_mask].copy()
