@@ -245,7 +245,7 @@ class PaperTradingTests(unittest.TestCase):
     def test_invalid_ohlc_ranges_are_rejected(self):
         invalid_bars = (
             (1.10, 1.09, 1.11, 1.10),  # low > high
-            (1.12, 1.13, 1.09, 1.10),  # open > high
+            (1.14, 1.13, 1.09, 1.10),  # open > high
             (1.10, 1.13, 1.09, 1.14),  # close > high
         )
         for bar in invalid_bars:
