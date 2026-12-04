@@ -120,15 +120,18 @@ if analysis_selection == (pair, period):
         try:
             raw = _completed_daily_bars(get_data(PAIRS[pair], period))
 
-            if raw.empty or len(raw) < 30:
-                st.error("Insufficient market data.")
+            if raw.empty or len(raw) < 16:
+                st.error(
+                    "Dati insufficienti: servono almeno 16 candele giornaliere "
+                    "completate per calcolare e confrontare gli indicatori."
+                )
                 st.stop()
 
             df = calculate_indicators(raw)
             df = df.dropna(
                 subset=[
                     "Open", "High", "Low", "Close",
-                    "EMA20", "EMA50", "EMA200",
+                    "EMA20", "EMA50",
                     "RSI", "MACD", "Signal", "ATR",
                 ]
             )
@@ -238,6 +241,14 @@ if analysis_selection == (pair, period):
                 close=df["Close"],
                 name="Price"
             ))
+
+            if df["EMA200"].notna().any():
+                st.caption("La EMA 200 viene mostrata quando sono disponibili almeno 200 candele giornaliere.")
+            else:
+                st.caption(
+                    "La EMA 200 non è ancora disponibile per il periodo selezionato: "
+                    "servono almeno 200 candele giornaliere completate."
+                )
 
             for column, name in [
                 ("EMA20", "EMA 20"),
