@@ -29,7 +29,8 @@ def calculate_indicators(data: pd.DataFrame) -> pd.DataFrame:
 
     df["EMA20"] = close.ewm(span=20, adjust=False).mean()
     df["EMA50"] = close.ewm(span=50, adjust=False).mean()
-    df["EMA200"] = close.ewm(span=200, adjust=False).mean()
+    # Do not display a misleading short-history EMA200 before 200 observations.
+    df["EMA200"] = close.ewm(span=200, min_periods=200, adjust=False).mean()
 
     delta = close.diff()
     gain = delta.clip(lower=0)
