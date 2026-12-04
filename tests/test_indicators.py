@@ -41,5 +41,16 @@ class IndicatorTests(unittest.TestCase):
         self.assertTrue(result.empty)
 
 
+    def test_ema200_is_hidden_until_200_daily_observations(self):
+        short_frame = self.make_prices(np.linspace(1.0, 1.2, 199))
+        short_result = calculate_indicators(short_frame)
+        self.assertTrue(short_result["EMA200"].isna().all())
+
+        full_frame = self.make_prices(np.linspace(1.0, 1.2, 200))
+        full_result = calculate_indicators(full_frame)
+        self.assertTrue(pd.notna(full_result["EMA200"].iloc[-1]))
+
+
+
 if __name__ == "__main__":
     unittest.main()
